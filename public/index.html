@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Kost - Kelola Pembayaran Kos Lebih Mudah</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      body {
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        background-color: #eef2f6;
+      }
+      .bg-smart-blue {
+        background: linear-gradient(135deg, #0d47a1 0%, #1565c0 100%);
+      }
+    </style>
+  </head>
+  <body class="flex justify-center min-h-screen">
+    <div
+      id="app"
+      class="w-full max-w-md bg-white min-h-screen shadow-2xl relative flex flex-col overflow-hidden"
+    ></div>
+
+    <script>
+      const TOKEN_KEY = 'smart_kost_token';
+      const USER_KEY = 'smart_kost_user';
+
+      let token = localStorage.getItem(TOKEN_KEY) || '';
+      let currentUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+      let authTab = 'login';
+      let userData = { settings: null, bills: [] };
+      let adminData = { settings: null, residents: [] };
+      let searchQuery = '';
+
+      const MONTH_NAMES = [
+        'Januari',
+        'Februari',
+        'Maret',
+        'April',
+        'Mei',
+        'Juni',
+        'Juli',
+        'Agustus',
+        'September',
+        'Oktober',
+        'November',
+        'Desember',
+      ];
+
+      const formatRp = (num) =>
+        'Rp ' + Number(num || 0).toLocaleString('id-ID');
+
+      function formatPeriod(ym) {
+        if (!ym) return '-';
+        const [y, m] = ym.split('-');
+        return `${MONTH_NAMES[parseInt(m, 10) - 1]} ${y}`;
+      }
+
+      function badgeColor(status) {
+        if (status === 'Lunas') return 'bg-green-100 text-green-700';
+        if (status === 'Proses') return 'bg-amber-100 text-amber-700';
+        return 'bg-red-100 text-red-700';
+      }
+
+      async function api(path, options = {}) {
+        const headers = {
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+        };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch(path, { ...options, headers });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok)
+          throw new Error(data.message || 'Terjadi kesalahan pada server');
+        return data;
+      }
+
+      function setSession(nextToken, nextUser) {
+        token = nextToken;
+        currentUser = nextUser;
+        localStorage.setItem(TOKEN_KEY, nextToken);
+        localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+      }
+
+      function logout() {
+        token = '';
+        currentUser = null;
+        userData = { settings: null, bills: [] };
+        adminData = { settings: null, residents: [] };
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+        render();
+      }
+
+      async function loadDashboard() {
+        if (!currentUser || !token) return renderAuth();
+        try {
+          if (currentUser.role === 'admin') {
+            adminData = await api('/api/admin/overview');
+          } else {
+            userData = await api('/api/me/bills');
+          }
+          render();
+        } catch (err) {
+          alert(err.message);
+          logout();
+        }
+      }
+
+      async function handleLogin(e) {
+        e.preventDefault();
+        const identity = document.getElementById('login-identity').value.trim();
+        const password = document.getElementById('login-password').value;
+        try {
+          const res = await api('/api/login', {
+            method: 'POST',
+            body: JSON.stringify({ identity, password }),
+          });
+          setSession(res.token, res.user);
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+
+      async function handleRegister(e) {
+        e.preventDefault();
+        const name = document.getElementById('reg-name').value.trim();
+        const email = document.getElementById('reg-email').value.trim();
+        const room = document.getElementById('reg-room').value.trim() || '-';
+        const password = document.getElementById('reg-password').value;
+        const confirm = document.getElementById('reg-confirm').value;
+
+        if (password !== confirm)
+          return alert('Konfirmasi password tidak cocok!');
+
+        try {
+          const res = await api('/api/register', {
+            method: 'POST',
+            body: JSON.stringify({ name, email, room, password }),
+          });
+          setSession(res.token, res.user);
+          alert('Pendaftaran berhasil!');
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+
+      function uploadProof(billId, inputEl) {
+        const file = inputEl.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async function (evt) {
+          try {
+            await api(`/api/bills/${billId}/proof`, {
+              method: 'POST',
+              body: JSON.stringify({ proofUrl: evt.target.result }),
+            });
+            alert('Bukti transfer terkirim! Menunggu verifikasi admin.');
+            await loadDashboard();
+          } catch (err) {
+            alert(err.message);
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+
+      async function adminUpdateStatus(billId, status) {
+        try {
+          await api(`/api/admin/bills/${billId}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status }),
+          });
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+
+      async function adminNextMonth() {
+        try {
+          const res = await api('/api/admin/next-month', { method: 'POST' });
+          alert(
+            `Periode aktif menjadi ${formatPeriod(res.activePeriod)} (${res.added} tagihan baru dibuat).`,
+          );
+          await loadDashboard();
+        } catch (err) {
+          alert(err.message);
+        }
+      }
+
+      function renderAuth() {
+        return `
+        <div class="flex flex-col flex-1 justify-center px-6 py-10 bg-gradient-to-b from-blue-50 to-white">
+          <div class="text-center mb-8">
+            <div class="w-16 h-16 bg-smart-blue text-white rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-lg text-2xl font-bold">SK</div>
+            <h1 class="text-2xl font-extrabold text-slate-900">Smart Kost</h1>
+            <p class="text-sm text-slate-500 mt-1">Kelola Pembayaran Kos lebih mudah!</p>
+          </div>
+
+          <div class="bg-white p-5 rounded-3xl shadow-lg border border-slate-100">
+            <div class="flex border-b border-slate-200 mb-5">
+              <button onclick="authTab='login';render()" class="flex-1 pb-3 text-sm font-bold ${authTab === 'login' ? 'text-blue-700 border-b-2 border-blue-700' : 'text-slate-400'}">Login</button>
+              <button onclick="authTab='register';render()" class="flex-1 pb-3 text-sm font-bold ${authTab === 'register' ? 'text-blue-700 border-b-2 border-blue-700' : 'text-slate-400'}">Register</button>
+            </div>
+
+            ${
+              authTab === 'login'
+                ? `
+              <form onsubmit="handleLogin(event)" class="space-y-4">
+                <input id="login-identity" type="text" required placeholder="Username / Email" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <input id="login-password" type="password" required placeholder="Password" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <button type="submit" class="w-full py-3 rounded-xl bg-smart-blue text-white font-bold text-sm shadow-md">Masuk</button>
+              </form>
+              <p class="text-center text-xs text-slate-500 mt-4">
+                Belum punya akun? <button onclick="authTab='register';render()" class="text-blue-700 font-bold">Daftar di sini</button>
+              </p>
+            `
+                : `
+              <form onsubmit="handleRegister(event)" class="space-y-3">
+                <input id="reg-name" type="text" required placeholder="Nama Lengkap" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <input id="reg-email" type="email" required placeholder="Email" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <input id="reg-room" type="text" required placeholder="Nomor Kamar (cth: 106)" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <input id="reg-password" type="password" required placeholder="Password" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <input id="reg-confirm" type="password" required placeholder="Konfirmasi Password" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600" />
+                <button type="submit" class="w-full py-3 rounded-xl bg-smart-blue text-white font-bold text-sm shadow-md">Daftar</button>
+              </form>
+              <p class="text-center text-xs text-slate-500 mt-4">
+                Sudah punya akun? <button onclick="authTab='login';render()" class="text-blue-700 font-bold">Login</button>
+              </p>
+            `
+            }
+          </div>
+        </div>
+      `;
+      }
+
+      function renderUser() {
+        const latestBill = userData.bills[0];
+        const bankInfo =
+          userData.settings?.bank_info || 'Transfer ke rekening pengelola kos';
+
+        return `
+        <div class="bg-smart-blue text-white px-5 py-5 rounded-b-3xl shadow-md flex justify-between items-center">
+          <div>
+            <h2 class="font-bold text-lg">Smart Kost</h2>
+            <p class="text-xs text-blue-100">Halo, ${currentUser.name} • Kamar ${currentUser.room}</p>
+          </div>
+          <button onclick="logout()" class="text-xs bg-white/20 px-3 py-1.5 rounded-lg font-semibold">Keluar</button>
+        </div>
+
+        <div class="p-5 space-y-5 flex-1 overflow-y-auto">
+          ${
+            latestBill
+              ? `
+            <div class="bg-blue-50/70 border border-blue-100 rounded-3xl p-5 shadow-sm">
+              <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-bold text-blue-800">Tagihan Kos Anda</span>
+                <span class="text-xs font-bold px-2.5 py-1 rounded-full ${badgeColor(latestBill.status)}">${latestBill.status}</span>
+              </div>
+              <div class="text-3xl font-extrabold text-slate-900 my-2">${formatRp(latestBill.amount)}</div>
+              <p class="text-xs text-slate-600 mb-4">Periode: <b>${formatPeriod(latestBill.period)}</b> • Jatuh Tempo: ${latestBill.due_date?.slice(0, 10)}</p>
+              <div class="grid grid-cols-2 gap-3">
+                <button onclick="alert('${bankInfo}')" class="bg-smart-blue text-white py-2.5 rounded-xl text-xs font-bold shadow">Info Bayar / QRIS</button>
+                <label class="border border-blue-700 text-blue-700 bg-white py-2.5 rounded-xl text-xs font-bold text-center cursor-pointer">
+                  Kirim Bukti TF
+                  <input type="file" accept="image/*" class="hidden" onchange="uploadProof(${latestBill.id}, this)" />
+                </label>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs text-slate-600">
+            <b class="text-slate-800 block mb-1">Informasi Pembayaran</b>
+            ${bankInfo}
+          </div>
+
+          <div>
+            <h3 class="font-bold text-slate-800 text-sm mb-3">Riwayat Tagihan</h3>
+            <div class="space-y-2.5">
+              ${userData.bills
+                .map(
+                  (b) => `
+                <div class="flex justify-between items-center p-3.5 bg-white border border-slate-100 rounded-2xl shadow-sm">
+                  <div>
+                    <div class="font-bold text-xs text-slate-800">${formatPeriod(b.period)}</div>
+                    <div class="text-xs text-slate-500">${formatRp(b.amount)}</div>
+                  </div>
+                  <span class="text-[11px] font-bold px-2.5 py-1 rounded-full ${badgeColor(b.status)}">${b.status}</span>
+                </div>
+              `,
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+      }
+
+      function renderAdmin() {
+        const period = adminData.settings?.active_period || '';
+        const filtered = adminData.residents.filter((r) =>
+          `${r.name} ${r.room} ${r.email}`
+            .toLowerCase()
+            .includes(searchQuery.toLowerCase()),
+        );
+
+        return `
+        <div class="bg-smart-blue text-white px-5 py-5 rounded-b-3xl shadow-md flex justify-between items-center">
+          <div>
+            <h2 class="font-bold text-lg">Admin Smart Kost</h2>
+            <p class="text-xs text-blue-100">Periode Aktif: ${formatPeriod(period)}</p>
+          </div>
+          <button onclick="logout()" class="text-xs bg-white/20 px-3 py-1.5 rounded-lg font-semibold">Keluar</button>
+        </div>
+
+        <div class="p-5 space-y-5 flex-1 overflow-y-auto">
+          <div class="bg-blue-50 border border-blue-200 rounded-2xl p-4">
+            <div class="flex justify-between items-center mb-2">
+              <span class="font-bold text-xs text-blue-900">Tagihan Otomatis Bulanan</span>
+              <span class="text-[11px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-bold">
+                ${adminData.settings?.auto_billing ? 'AKTIF' : 'NONAKTIF'}
+              </span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3">Nominal: <b>${formatRp(adminData.settings?.monthly_rent)}</b> • Jatuh tempo tgl ${adminData.settings?.due_day || 25}.</p>
+            <button onclick="adminNextMonth()" class="w-full py-2.5 rounded-xl bg-smart-blue text-white text-xs font-bold shadow">
+              + Terbitkan Tagihan Bulan Depan
+            </button>
+          </div>
+
+          <input
+            type="text"
+            value="${searchQuery}"
+            oninput="searchQuery = this.value; render();"
+            placeholder="Cari nama atau nomor kamar..."
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+
+          <div class="space-y-3">
+            ${filtered
+              .map(
+                (r) => `
+              <div class="p-4 bg-white border border-slate-200 rounded-2xl shadow-sm space-y-3">
+                <div class="flex justify-between items-start">
+                  <div>
+                    <div class="font-bold text-sm text-slate-900">${r.name}</div>
+                    <div class="text-xs text-slate-500">Kamar ${r.room} • ${formatRp(r.amount)}</div>
+                  </div>
+                  <span class="text-[11px] font-bold px-2.5 py-1 rounded-full ${badgeColor(r.status || 'Belum Bayar')}">${r.status || 'Belum Bayar'}</span>
+                </div>
+                ${r.proof_url ? `<img src="${r.proof_url}" class="w-full h-32 object-cover rounded-xl border" />` : ''}
+                ${
+                  r.bill_id
+                    ? `
+                  <div class="flex gap-2">
+                    <button onclick="adminUpdateStatus(${r.bill_id}, 'Lunas')" class="flex-1 py-1.5 bg-green-600 text-white rounded-lg text-xs font-bold">Setujui (Lunas)</button>
+                    <button onclick="adminUpdateStatus(${r.bill_id}, 'Belum Bayar')" class="flex-1 py-1.5 bg-red-100 text-red-700 rounded-lg text-xs font-bold">Tolak</button>
+                  </div>
+                `
+                    : ''
+                }
+              </div>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+      }
+
+      function render() {
+        const app = document.getElementById('app');
+        if (!currentUser || !token) app.innerHTML = renderAuth();
+        else if (currentUser.role === 'admin') app.innerHTML = renderAdmin();
+        else app.innerHTML = renderUser();
+      }
+
+      if (currentUser && token) loadDashboard();
+      else render();
+    </script>
+  </body>
+</html>

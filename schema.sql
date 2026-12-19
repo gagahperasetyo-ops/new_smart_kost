@@ -1,0 +1,33 @@
+CREATE TABLE IF NOT EXISTS settings (
+  id INT PRIMARY KEY DEFAULT 1,
+  monthly_rent INT NOT NULL DEFAULT 500000,
+  due_day SMALLINT NOT NULL DEFAULT 25,
+  auto_billing BOOLEAN NOT NULL DEFAULT TRUE,
+  active_period CHAR(7) NOT NULL DEFAULT '2026-12',
+  bank_info VARCHAR(255) NOT NULL DEFAULT 'BCA 1234567890 a/n Pengelola Smart Kost'
+);
+
+INSERT INTO settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(150) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  role VARCHAR(20) NOT NULL DEFAULT 'user', -- 'user' | 'admin'
+  room VARCHAR(30) DEFAULT '-',
+  nim VARCHAR(50) DEFAULT '-',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS bills (
+  id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  period CHAR(7) NOT NULL,
+  amount INT NOT NULL,
+  due_date DATE NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'Belum Bayar', -- 'Belum Bayar' | 'Proses' | 'Lunas'
+  proof_url TEXT,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (user_id, period)
+);
