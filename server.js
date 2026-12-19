@@ -252,7 +252,9 @@ app.post('/api/admin/next-month', auth, adminOnly, async (req, res) => {
 const PORT = process.env.PORT || 3000;
 ensureAdminSeed()
   .then(() =>
-    app.listen(PORT, () => console.log(`Smart Kost jalan di port ${PORT}`)),
+    app.listen(PORT, '0.0.0.0', () =>
+      console.log(`Smart Kost jalan di port ${PORT}`),
+    ),
   )
   .catch((err) => {
     console.error('Gagal start:', err);
